@@ -87,8 +87,7 @@ add = needle + """        MethodChannel(flutterEngine.dartExecutor.binaryMesseng
                     result.success(true)
                 }
                 "previewVoice" -> result.success(true) // 试听由大肥鱼按规格接 TTS
-                else -> {
-                result.notImplemented()
+                else -> result.notImplemented()
             }
         }
 """
