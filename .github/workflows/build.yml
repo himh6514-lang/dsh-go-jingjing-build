@@ -60,7 +60,8 @@ jobs:
       - name: Build APK
         run: |
           cd src
-          # diagnose packaging failure with full stacktrace; raise heap
+          # CI (US runners) can't reach maven.aliyun.com reliably (502) -> use official repos
+          export DSH_MAVEN_MIRRORS=0
           echo "org.gradle.logging.stacktrace=all" >> app/android/gradle.properties
           sed -i 's/-Xmx2560m/-Xmx4096m/' app/android/gradle.properties
           tooling/build-apk.sh --no-companion --no-star 2>&1 | tee /tmp/apk-build.log
