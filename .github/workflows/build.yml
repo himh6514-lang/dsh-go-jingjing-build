@@ -1,0 +1,87 @@
+name: Build DSH Go voice-wake APK
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone upstream DSH Go 2.3.3
+        run: git clone --depth 1 https://github.com/ccch1mneyyy/dsh-Go.git src
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter 3.47.7
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      - name: Ensure Android NDK 28.2.13676358
+        run: |
+          set -e
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          if [ ! -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
+            SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
+            echo "sdkmanager: $SDKM"
+            if [ -n "$SDKM" ]; then yes | "$SDKM" "ndk;28.2.13676358" > /tmp/sdk-ndk.log 2>&1 || { tail -30 /tmp/sdk-ndk.log; exit 1; }; fi
+          fi
+          test -d "$ANDROID_HOME/ndk/28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Prepare wake assets and apply patch
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/assets/vosk-model /tmp/assets/doorbell /tmp/voskzip
+          curl -fL --retry 4 --connect-timeout 30 --max-time 600 -o /tmp/vosk.zip https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip
+          unzip -q /tmp/vosk.zip -d /tmp/voskzip
+          cp -a /tmp/voskzip/vosk-model-small-cn-0.22/. /tmp/assets/vosk-model/
+          base64 -d patch/wake.tgz.b64 > /tmp/wake.tgz
+          tar -xzf /tmp/wake.tgz -C /tmp/assets/doorbell
+          python3 patch/apply_patch.py src /tmp/assets
+
+      - name: Build bundled runtime (arm64-v8a)
+        run: |
+          cd src
+          bash runtime/build-runtime.sh arm64-v8a 2>&1 | tee /tmp/runtime-build.log
+
+      - name: Build APK
+        run: |
+          cd src
+          tooling/build-apk.sh --no-companion --no-star 2>&1 | tee /tmp/apk-build.log
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          ls -l src/app/build/app/outputs/flutter-apk/
+          APK=src/app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          cp "$APK" /tmp/dsh-go-2.3.3-voice-wake-arm64.apk
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" /tmp/dsh-go-2.3.3-voice-wake-arm64.apk \
+            --repo "${{ github.repository }}" \
+            --title "DSH Go 2.3.3 语音唤醒 $TAG" \
+            --notes "设置 › 通用 新增「语音唤醒」入口；debug 测试签名，安装前需卸载官方 DSH Go 2.3.3。"
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            /tmp/runtime-build.log
+            /tmp/apk-build.log
+            /tmp/sdk-ndk.log
