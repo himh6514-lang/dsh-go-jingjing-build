@@ -60,6 +60,9 @@ jobs:
       - name: Build APK
         run: |
           cd src
+          # 192 MiB rootfs tar.xz + Vosk assets: avoid AGP IncrementalSplitterRunnable failure
+          echo "android.useNewApkCreator=false" >> app/android/gradle.properties
+          sed -i 's/-Xmx2560m/-Xmx4096m/' app/android/gradle.properties
           tooling/build-apk.sh --no-companion --no-star 2>&1 | tee /tmp/apk-build.log
 
       - name: Publish APK to GitHub Release
